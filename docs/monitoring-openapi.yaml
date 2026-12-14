@@ -1,0 +1,153 @@
+openapi: 3.0.3
+info:
+  title: WAGW Monitoring API
+  version: 1.0.0
+  description: API manajemen jarak jauh. Autentikasi memakai management token hasil registrasi, bukan API key global.
+servers:
+  - url: http://127.0.0.1:8017/api/monitoring/v1
+paths:
+  /health:
+    get:
+      security: [{ managementBearer: [] }]
+      responses:
+        '200': { description: Sehat }
+        '401': { description: Token tidak valid }
+  /server/info:
+    get:
+      security: [{ managementBearer: [] }]
+      responses:
+        '200': { description: Identitas server }
+  /server/resources:
+    get:
+      security: [{ managementBearer: [] }]
+      responses:
+        '200': { description: CPU, RAM, disk, jaringan, event loop }
+  /server/storage:
+    get:
+      security: [{ managementBearer: [] }]
+      responses:
+        '200': { description: Ringkasan penyimpanan sesi dari cache }
+  /pm2/processes:
+    get:
+      security: [{ managementBearer: [] }]
+      responses:
+        '200': { description: Proses PM2 WAGW }
+  /pm2/processes/{name}/restart:
+    post:
+      security: [{ managementBearer: [] }]
+      parameters:
+        - in: path
+          name: name
+          required: true
+          schema: { type: string }
+      responses:
+        '202': { description: Action ID, restart hanya untuk nama proses yang diizinkan }
+        '403': { description: Nama proses ditolak }
+  /sessions:
+    get:
+      security: [{ managementBearer: [] }]
+      responses:
+        '200': { description: Daftar sesi tanpa credential }
+  /sessions/summary:
+    get:
+      security: [{ managementBearer: [] }]
+      responses:
+        '200': { description: Jumlah sesi per status }
+  /sessions/{instance_id}:
+    get:
+      security: [{ managementBearer: [] }]
+      parameters:
+        - in: path
+          name: instance_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Detail sesi }
+        '404': { description: Tidak ditemukan }
+  /sessions/{instance_id}/restart:
+    post:
+      security: [{ managementBearer: [] }]
+      parameters:
+        - $ref: '#/components/parameters/InstanceId'
+      responses:
+        '202': { description: Restart tanpa menghapus auth }
+  /sessions/{instance_id}/connect:
+    post:
+      security: [{ managementBearer: [] }]
+      parameters:
+        - $ref: '#/components/parameters/InstanceId'
+      responses:
+        '202': { description: Sambungkan sesi }
+  /sessions/{instance_id}/disconnect:
+    post:
+      security: [{ managementBearer: [] }]
+      parameters:
+        - $ref: '#/components/parameters/InstanceId'
+      responses:
+        '202': { description: Putuskan socket, auth tetap }
+  /sessions/{instance_id}/logout:
+    post:
+      security: [{ managementBearer: [] }]
+      parameters:
+        - $ref: '#/components/parameters/InstanceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: string, enum: [LOGOUT] }
+      responses:
+        '202': { description: Logout setelah konfirmasi }
+        '422': { description: Konfirmasi tidak ada }
+  /sessions/bulk/restart:
+    post:
+      security: [{ managementBearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [instanceIds]
+              properties:
+                instanceIds:
+                  type: array
+                  maxItems: 20
+                  items: { type: string }
+      responses:
+        '202': { description: Antrian restart }
+  /actions:
+    get:
+      security: [{ managementBearer: [] }]
+      responses:
+        '200': { description: Riwayat aksi }
+  /actions/{action_id}:
+    get:
+      security: [{ managementBearer: [] }]
+      parameters:
+        - in: path
+          name: action_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Status aksi }
+  /logs:
+    get:
+      security: [{ managementBearer: [] }]
+      responses:
+        '200': { description: Audit log tanpa secret }
+components:
+  securitySchemes:
+    managementBearer:
+      type: http
+      scheme: bearer
+      description: managementToken dari hasil registrasi
+  parameters:
+    InstanceId:
+      in: path
+      name: instance_id
+      required: true
+      schema: { type: string }

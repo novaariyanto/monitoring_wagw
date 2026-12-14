@@ -1,0 +1,20 @@
+{
+  "name": "monitoring_wagw",
+  "version": "1.0.0",
+  "description": "Monitoring Center untuk server WAGW",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.2.1",
+    "dotenv": "^16.6.1",
+    "express": "^5.3.0",
+    "mongodb": "^6.21.0",
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4"
+  }
+}

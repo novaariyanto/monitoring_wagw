@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>WAGW Monitoring</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="login" class="login hidden"></div>
+  <div id="app" class="shell hidden">
+    <aside id="nav" class="nav"></aside>
+    <section class="workspace">
+      <header class="topbar">
+        <button class="ghost menu-btn" type="button" data-act="menu">Menu</button>
+        <strong id="title">Dashboard</strong>
+        <div class="top-actions">
+          <span id="who" class="muted"></span>
+          <button class="ghost" type="button" data-act="logout-user">Keluar</button>
+        </div>
+      </header>
+      <main id="main" class="content"></main>
+    </section>
+  </div>
+  <div id="modal" class="modal hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
