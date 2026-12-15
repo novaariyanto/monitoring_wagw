@@ -9,6 +9,9 @@ import { getSettings } from './settings.js'
 import { callAgent } from './wagw.js'
 
 const verbs = [
+    ['rename', /^(?:tolong |mohon )?ubah nama\b/],
+    ['revoke', /^(?:tolong |mohon )?(?:cabut akses|revoke)\b/],
+    ['reset', /^(?:tolong |mohon )?reset(?: server)?\b/],
     ['bulk', /^(?:tolong |mohon )?(?:restart semua sesi|bulk restart)\b/],
     ['pm2', /^(?:tolong |mohon )?restart pm2\b/],
     ['refresh', /^(?:tolong |mohon )?(?:muat ulang|refresh)(?: cache)?\b/],
@@ -30,6 +33,9 @@ const permissionOf = {
     'monitoring-off': 'servers.manage',
     'monitoring-on': 'servers.manage',
     alert: 'alerts.manage',
+    revoke: 'servers.revoke',
+    reset: 'servers.manage',
+    rename: 'servers.manage',
     logout: 'sessions.manage',
     disconnect: 'sessions.manage',
     connect: 'sessions.manage',
@@ -45,15 +51,25 @@ const sessionPath = {
 
 const wordsOf = (value) => String(value || '').toLowerCase().split(/[^a-z0-9]+/).filter((word) => word && !['sesi', 'instance', 'server', 'cache', 'alert', 'pm2', 'yang', 'di', 'pada', 'semua', 'koneksi'].includes(word))
 
+const confirmWord = { logout: 'LOGOUT', bulk: 'RESTART', revoke: 'REVOKE', reset: 'RESET', rename: 'SIMPAN' }
+const pending = new Map()
+
 const interpretCommand = (question) => {
-    const text = String(question || '').toLowerCase().replace(/\s+/g, ' ').trim()
+    const raw = String(question || '').replace(/\s+/g, ' ').trim()
+    const text = raw.toLowerCase()
     const found = verbs.find(([, pattern]) => pattern.test(text))
 
     if (!found) {
         return null
     }
 
-    return { action: found[0], rest: text.replace(found[1], '').trim() }
+    return { action: found[0], rest: raw.replace(new RegExp(found[1].source, 'i'), '').trim() }
+}
+
+const holdCommand = (actor, question, action, preview) => {
+    const word = confirmWord[action]
+    pending.set(actor, { question, word, expires: Date.now() + 5 * 60 * 1000 })
+    return `${preview} Ketik ${word} dalam 5 menit untuk melanjutkan.`
 }
 
 const serverName = (server) => server.displayName || server.name || server.hostname || server.serverId
@@ -332,7 +348,53 @@ const runAlert = async (actor, names) => {
     return `Alert ${matched[0].serverName} ${matched[0].kind} ditutup.`
 }
 
-const runChatCommand = async ({ question, actor, permissions }) => {
+const resetServer = async (actor, server) => {
+    const serverId = server.serverId
+    await db().collection('servers').deleteOne({ serverId })
+    await db().collection('metrics').deleteMany({ serverId })
+    await db().collection('alerts').deleteMany({ serverId })
+    await db().collection('connection_events').deleteMany({ serverId })
+    await db().collection('session_meta').deleteMany({ serverId })
+    await audit(null, 'server.reset', { serverId, source: 'chat' }, actor)
+    return `${serverName(server)} dihapus beserta riwayatnya.`
+}
+
+const runRevoke = async (actor, server) => {
+    await db().collection('servers').updateOne({ serverId: server.serverId }, {
+        $set: { revoked: true, status: 'revoked', monitoringEnabled: false, updatedAt: new Date() },
+    })
+    await audit(null, 'server.revoke', { serverId: server.serverId, source: 'chat' }, actor)
+    return `Akses ${serverName(server)} dicabut.`
+}
+
+const runRename = async (actor, server, nextName) => {
+    await db().collection('servers').updateOne({ serverId: server.serverId }, {
+        $set: { displayName: nextName, updatedAt: new Date() },
+    })
+    await audit(null, 'server.update', { serverId: server.serverId, source: 'chat' }, actor)
+    return `Nama ${serverName(server)} diubah menjadi ${nextName}.`
+}
+
+const runChatCommand = async ({ question, actor, permissions, confirmed }) => {
+    const bare = String(question || '').trim().toUpperCase()
+
+    if (!confirmed && Object.values(confirmWord).includes(bare)) {
+        const job = pending.get(actor)
+
+        if (!job || job.expires < Date.now()) {
+            pending.delete(actor)
+            return 'Tidak ada perintah yang menunggu konfirmasi.'
+        }
+
+        if (job.word !== bare) {
+            return `Konfirmasi yang ditunggu adalah ${job.word}.`
+        }
+
+        pending.delete(actor)
+
+        return runChatCommand({ question: job.question, actor, permissions, confirmed: true })
+    }
+
     const command = interpretCommand(question)
 
     if (!command) {
@@ -346,6 +408,38 @@ const runChatCommand = async ({ question, actor, permissions }) => {
     }
 
     const { servers, sessions } = await loadSessions()
+
+    if (['revoke', 'reset', 'rename'].includes(command.action)) {
+        const source = command.action === 'rename' ? command.rest.split(/\s+(?:menjadi|jadi)\s+/i)[0] : command.rest
+        const serverWords = wordsOf(source)
+        const wanted = pickServers(servers, serverWords)
+        const server = oneServer(serverWords.length ? wanted : (servers.length === 1 ? servers : wanted))
+
+        if (command.action === 'rename') {
+            const parts = command.rest.split(/\s+(?:menjadi|jadi)\s+/i)
+            const nextName = cleanString(parts.slice(1).join(' menjadi '), 120)
+
+            if (parts.length < 2 || nextName.length < 2) {
+                throw httpError(422, 'Gunakan: ubah nama <server> menjadi <nama baru>.')
+            }
+
+            if (!confirmed) {
+                return holdCommand(actor, question, 'rename', `Ubah nama ${serverName(server)} menjadi ${nextName}.`)
+            }
+
+            return runRename(actor, server, nextName)
+        }
+
+        if (!confirmed) {
+            const preview = command.action === 'reset'
+                ? `Reset menghapus ${serverName(server)} beserta riwayatnya.`
+                : `Cabut akses ${serverName(server)}. Server ini tidak bisa aktif lagi lewat heartbeat.`
+            return holdCommand(actor, question, command.action, preview)
+        }
+
+        return command.action === 'reset' ? resetServer(actor, server) : runRevoke(actor, server)
+    }
+
     const words = wordsOf(command.rest)
     const known = new Map()
 
@@ -380,6 +474,11 @@ const runChatCommand = async ({ question, actor, permissions }) => {
             throw httpError(422, `Sebutkan instance. Contoh: ${command.action} ${sample === 'belum ada' ? '3951' : sessions[0].instanceId}. Yang ada: ${sample}.`)
         }
 
+        if (command.action === 'logout' && !confirmed) {
+            const listed = chosen.slice(0, 5).map((target) => `${target.instanceId} di ${serverName(target.server)}`).join(', ')
+            return holdCommand(actor, question, 'logout', `Logout sesi ${listed}.`)
+        }
+
         const lines = []
 
         for (const target of chosen.slice(0, 5)) {
@@ -391,7 +490,18 @@ const runChatCommand = async ({ question, actor, permissions }) => {
 
     if (command.action === 'bulk') {
         const pool = targets.length ? targets : sessions.filter((item) => wantedServers.some((server) => server.serverId === item.server.serverId))
-        return runBulk(actor, pool.slice(0, 20))
+        const limited = pool.slice(0, 20)
+
+        if (!limited.length) {
+            throw httpError(422, 'Tidak ada sesi untuk di-restart.')
+        }
+
+        if (!confirmed) {
+            const listed = limited.map((target) => target.instanceId).join(', ') || 'tidak ada'
+            return holdCommand(actor, question, 'bulk', `Restart ${limited.length} sesi: ${listed}.`)
+        }
+
+        return runBulk(actor, limited)
     }
 
     const server = oneServer(names.length ? wantedServers : (servers.length === 1 ? servers : wantedServers))

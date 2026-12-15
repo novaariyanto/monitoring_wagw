@@ -184,7 +184,7 @@ const onMessage = async (current, msg) => {
             question: text,
             from,
             source: 'whatsapp',
-            permissions: ['sessions.manage', 'pm2.restart', 'servers.manage', 'alerts.manage'],
+            permissions: ['sessions.manage', 'pm2.restart', 'servers.manage', 'servers.revoke', 'alerts.manage'],
         })
 
         if (sock !== current) {
@@ -394,6 +394,34 @@ const updateWhatsApp = async ({ enabled, allowedNumbers }) => {
     }
 }
 
+const broadcastWhatsApp = async (text) => {
+    const current = sock
+
+    if (!current || status !== 'open') {
+        return 0
+    }
+
+    const settings = await getSettings()
+
+    if (settings.wa?.enabled === false) {
+        return 0
+    }
+
+    const body = String(text || '').slice(0, 3500)
+    let sent = 0
+
+    for (const number of settings.wa?.allowedNumbers || []) {
+        try {
+            await current.sendMessage(`${number}@s.whatsapp.net`, { text: body })
+            sent += 1
+        } catch (error) {
+            console.log('WhatsApp gagal mengirim', error.message)
+        }
+    }
+
+    return sent
+}
+
 const whatsAppView = async () => {
     const settings = await getSettings()
 
@@ -407,4 +435,4 @@ const whatsAppView = async () => {
     }
 }
 
-export { connectWhatsApp, logoutWhatsApp, startWhatsApp, stopWhatsApp, updateWhatsApp, whatsAppView }
+export { broadcastWhatsApp, connectWhatsApp, logoutWhatsApp, startWhatsApp, stopWhatsApp, updateWhatsApp, whatsAppView }

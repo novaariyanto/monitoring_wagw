@@ -4,6 +4,7 @@ import { connect, ensureIndexes } from './db.js'
 import { startPoller, stopPoller } from './poller.js'
 import { seed } from './seed.js'
 import { createApp } from './server.js'
+import { startDigest, stopDigest } from './digest.js'
 import { startWhatsApp, stopWhatsApp } from './wa.js'
 
 const boot = async () => {
@@ -27,6 +28,7 @@ const boot = async () => {
             console.error('WhatsApp bot gagal dimulai.')
             console.error(error.message || error)
         })
+        startDigest()
     })
 
     server.on('error', (error) => {
@@ -37,6 +39,7 @@ const boot = async () => {
 
     const shutdown = () => {
         stopPoller()
+        stopDigest()
         stopWhatsApp().catch(() => {})
         server.close(() => process.exit(0))
     }

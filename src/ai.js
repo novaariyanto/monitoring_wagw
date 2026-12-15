@@ -61,16 +61,20 @@ const briefServer = (server) => {
     }
 }
 
-const sessionBrief = (item) => ({
+const sessionBrief = (item, meta) => ({
     instance: item.instanceId,
     status: item.status || (item.connected ? 'connected' : 'unknown'),
     bytes: bytesOrNull(item.bytes),
     size: sizeOf(item.bytes),
+    lastConnectedAt: meta?.lastConnectedAt || null,
+    reconnectCount: meta?.reconnectCount || 0,
 })
 
 const monitoringSnapshot = async () => {
     const servers = await db().collection('servers').find().sort({ name: 1 }).limit(200).toArray()
     const alerts = await db().collection('alerts').find({ status: 'open' }).sort({ openedAt: -1 }).limit(20).toArray()
+    const metas = await db().collection('session_meta').find().toArray()
+    const metaMap = new Map(metas.map((item) => [`${item.serverId}:${item.instanceId}`, item]))
     const rows = servers.map(briefServer)
     let listed = 0
 
@@ -84,15 +88,15 @@ const monitoringSnapshot = async () => {
         }
 
         const room = Math.max(0, 100 - listed)
-        const sessions = cached.slice(0, Math.min(80, room)).map(sessionBrief)
+        const sessions = cached.slice(0, Math.min(80, room)).map((item) => sessionBrief(item, metaMap.get(`${server.serverId}:${item.instanceId}`)))
         rows[index].sessionList = sessions
-        rows[index].sessionListTruncated = sessions.length < cached.length
+        rows[index].sessionListTruncated = sessions.length < cached.length || !!server.cache?.sessionsTruncated
         listed += sessions.length
     })
 
     return {
         takenAt: new Date().toISOString(),
-        note: 'sessionList adalah cache sesi terakhir: instance, status, dan ukuran. size null berarti ukuran belum dipindai. sessionList null berarti cache sesi belum diambil.',
+        note: 'sessionList adalah cache sesi terakhir: instance, status, ukuran, lastConnectedAt, dan reconnectCount. size null berarti ukuran belum dipindai. sessionList null berarti cache sesi belum diambil.',
         totals: {
             servers: rows.length,
             online: rows.filter((item) => item.status === 'online').length,
@@ -144,7 +148,7 @@ const complete = async (question, history) => {
             content: [
                 'Kamu asisten monitoring WAGW. Jawab bahasa Indonesia, hanya dari JSON data pada pesan ini.',
                 'Pertanyaan tentang jumlah dijawab singkat. Pertanyaan tentang sesi, instance, status, atau ukuran dijawab dengan isi sessionList.',
-                'Setiap item sessionList punya instance, status, bytes, dan size. Sebutkan instance, status, dan size. Jangan mengganti size dengan perkiraanmu.',
+                'Setiap item sessionList punya instance, status, bytes, size, lastConnectedAt, dan reconnectCount. Sebutkan instance, status, ukuran, terakhir terhubung, dan jumlah reconnect bila ditanya detail. Jangan mengganti size dengan perkiraanmu.',
                 'Field connected adalah jumlah sesi WhatsApp yang terhubung. disconnected adalah yang putus. storage adalah jumlah ukuran sesi di server itu.',
                 'Cocokkan angka atau nama di pertanyaan dengan token name, hostname, atau ip. "server 11" cocok dengan token 11, misalnya hostname server11 atau IP yang berakhir 11.',
                 'Jika beberapa server cocok, sebutkan semuanya beserta hostname atau IP.',
@@ -207,9 +211,8 @@ const answerQuestion = async ({ question, from, source, permissions }) => {
     let error = ''
 
     try {
-        answer = interpretCommand(text)
-            ? await runChatCommand({ question: text, actor: `chat:${from}`, permissions })
-            : await complete(text, history)
+        const commanded = await runChatCommand({ question: text, actor: `chat:${from}`, permissions })
+        answer = commanded === '' ? await complete(text, history) : commanded
     } catch (caught) {
         error = caught.status ? caught.message : 'Gagal menjawab.'
     }

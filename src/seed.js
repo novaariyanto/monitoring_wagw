@@ -72,7 +72,7 @@ const seed = async () => {
             offlineThresholdSeconds: 90,
             poll: { pm2: 30, summary: 60, sessions: 120, storage: 900, logs: 120 },
             privateAllowlist: privateAllowlist(),
-            notifications: { webhookUrl: '', onWarning: true, onCritical: true, onOffline: true },
+            notifications: { webhookUrl: '', onWarning: true, onCritical: true, onOffline: true, whatsapp: true, onSession: true, summaryEnabled: true, summaryHour: 7, summarySentOn: '' },
         })
         writeFileSync(apiKeyFile(), apiKey, { mode: 0o600 })
     }

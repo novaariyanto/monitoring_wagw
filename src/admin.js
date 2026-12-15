@@ -1203,17 +1203,23 @@ router.put('/settings/app', requirePerm('settings.manage'), wrap(async (req, res
 
 router.put('/settings/notifications', requirePerm('settings.manage'), wrap(async (req, res) => {
     const webhookUrl = cleanString(req.body?.webhookUrl, 300)
+    const settings = await getSettings()
 
     if (webhookUrl) {
-        const settings = await getSettings()
         await assertSafeUrl(webhookUrl, settings.privateAllowlist || [])
     }
 
+    const hour = Number(req.body?.summaryHour)
     const notifications = {
         webhookUrl,
         onWarning: !!req.body?.onWarning,
         onCritical: !!req.body?.onCritical,
         onOffline: !!req.body?.onOffline,
+        whatsapp: !!req.body?.whatsapp,
+        onSession: !!req.body?.onSession,
+        summaryEnabled: !!req.body?.summaryEnabled,
+        summaryHour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 7,
+        summarySentOn: settings.notifications?.summarySentOn || '',
     }
     await db().collection('settings').updateOne({ _id: 'app' }, { $set: { notifications } })
     await audit(req, 'settings.notifications', { webhook: webhookUrl ? 'set' : 'empty' })

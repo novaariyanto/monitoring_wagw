@@ -1,21 +1,20 @@
 import { db } from './db.js'
 import { getSettings } from './settings.js'
+import { broadcastWhatsApp } from './wa.js'
 import { postWebhook } from './wagw.js'
+
+const serverLabel = (server) => server.displayName || server.name
 
 const notify = async (alert, server) => {
     try {
         const settings = await getSettings()
         const notifications = settings.notifications || {}
 
-        if (!notifications.webhookUrl) {
-            return
-        }
-
         if (alert.kind === 'offline' && notifications.onOffline === false) {
             return
         }
 
-        if (alert.severity === 'warning' && notifications.onWarning === false) {
+        if (alert.kind !== 'offline' && alert.severity === 'warning' && notifications.onWarning === false) {
             return
         }
 
@@ -23,17 +22,44 @@ const notify = async (alert, server) => {
             return
         }
 
-        await postWebhook(notifications.webhookUrl, {
-            event: 'alert',
-            serverId: server.serverId,
-            serverName: server.displayName || server.name,
-            kind: alert.kind,
-            severity: alert.severity,
-            message: alert.message,
-            at: new Date().toISOString(),
-        })
+        const name = serverLabel(server)
+        const text = `${alert.severity}: ${name} ${alert.kind}. ${alert.message}`
+
+        if (notifications.webhookUrl) {
+            await postWebhook(notifications.webhookUrl, {
+                event: 'alert',
+                serverId: server.serverId,
+                serverName: name,
+                kind: alert.kind,
+                severity: alert.severity,
+                message: alert.message,
+                at: new Date().toISOString(),
+            })
+        }
+
+        if (notifications.whatsapp !== false) {
+            await broadcastWhatsApp(text)
+        }
     } catch (error) {
-        console.log('webhook gagal', error.message)
+        console.log('notifikasi gagal', error.message)
+    }
+}
+
+const notifySessionDrop = async (server, instanceId, from, to) => {
+    if (to !== 'disconnected' || !from || from === to) {
+        return
+    }
+
+    try {
+        const settings = await getSettings()
+
+        if (settings.notifications?.whatsapp === false || settings.notifications?.onSession === false) {
+            return
+        }
+
+        await broadcastWhatsApp(`Sesi ${instanceId} di ${serverLabel(server)} putus (${from} ke ${to}).`)
+    } catch (error) {
+        console.log('notifikasi sesi gagal', error.message)
     }
 }
 
@@ -97,4 +123,4 @@ const syncMetricAlerts = async (server, metrics) => {
     }
 }
 
-export { openKind, resolveKind, syncMetricAlerts }
+export { notifySessionDrop, openKind, resolveKind, syncMetricAlerts }

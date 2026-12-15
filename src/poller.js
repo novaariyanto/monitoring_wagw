@@ -1,5 +1,5 @@
 import { apiUrlOf } from './agents.js'
-import { openKind, resolveKind } from './alerts.js'
+import { notifySessionDrop, openKind, resolveKind } from './alerts.js'
 import { db } from './db.js'
 import { cleanString } from './net.js'
 import { presence } from './presence.js'
@@ -64,6 +64,7 @@ const diffSessions = async (server, list) => {
             update,
             { upsert: true },
         )
+        await notifySessionDrop(server, item.instanceId, before, item.status)
     }
 }
 

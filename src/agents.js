@@ -1,8 +1,8 @@
 import { Router } from 'express'
-import { resolveKind, syncMetricAlerts } from './alerts.js'
+import { notifySessionDrop, resolveKind, syncMetricAlerts } from './alerts.js'
 import { encrypt, hashToken, randomToken, tokenEquals } from './crypto.js'
 import { db } from './db.js'
-import { cleanString, clientIp, ipAllowedByList, isUuid, wrap } from './net.js'
+import { cleanString, clientIp, ipAllowedByList, isUuid, safeId, wrap } from './net.js'
 import { defaultThresholds, healthOf, presence } from './presence.js'
 import { getSettings } from './settings.js'
 
@@ -106,6 +106,81 @@ const pm2Of = (value) => {
     }
 }
 
+const sessionListOf = (value) => {
+    if (!Array.isArray(value)) {
+        return null
+    }
+
+    const list = []
+
+    for (const item of value.slice(0, 200)) {
+        if (!item || typeof item !== 'object') {
+            continue
+        }
+
+        const instanceId = cleanString(item.instanceId, 64)
+
+        if (!safeId(instanceId)) {
+            continue
+        }
+
+        list.push({
+            instanceId,
+            status: cleanString(item.status, 40) || 'unknown',
+            connected: !!item.connected,
+            reconnecting: !!item.reconnecting,
+            authStatus: cleanString(item.authStatus, 40) || '',
+            bytes: num(item.bytes),
+        })
+    }
+
+    return list
+}
+
+const rememberSessions = async (server, list) => {
+    if (!server.cache?.sessionsAt) {
+        return
+    }
+
+    const previous = new Map((server.cache.sessions || []).map((item) => [item.instanceId, item.status]))
+
+    for (const item of list) {
+        const before = previous.get(item.instanceId)
+
+        if (!before || before === item.status) {
+            continue
+        }
+
+        await db().collection('connection_events').insertOne({
+            serverId: server.serverId,
+            serverName: server.displayName || server.name,
+            instanceId: item.instanceId,
+            from: before,
+            to: item.status,
+            at: new Date(),
+        })
+
+        const update = { $set: { lastStatusAt: new Date(), status: item.status } }
+
+        if (item.status === 'connected') {
+            update.$set.lastConnectedAt = new Date()
+        }
+
+        if (item.status === 'reconnecting') {
+            update.$inc = { reconnectCount: 1 }
+        } else {
+            update.$setOnInsert = { reconnectCount: 0 }
+        }
+
+        await db().collection('session_meta').updateOne(
+            { serverId: server.serverId, instanceId: item.instanceId },
+            update,
+            { upsert: true },
+        )
+        await notifySessionDrop(server, item.instanceId, before, item.status)
+    }
+}
+
 const sessionsOf = (metrics) => ({
     total: metrics.sessionsTotal,
     connected: metrics.sessionsConnected,
@@ -185,7 +260,7 @@ router.post('/register', wrap(async (req, res) => {
             baileys: cleanString(body.application?.baileys, 40),
         },
         pm2: pm2Of(body.pm2),
-        sessions: body.sessions && typeof body.sessions === 'object' ? {
+        sessions: body.sessions && typeof body.sessions === 'object' && !Array.isArray(body.sessions) ? {
             total: num(body.sessions.total) ?? 0,
             connected: num(body.sessions.connected) ?? 0,
             disconnected: num(body.sessions.disconnected) ?? 0,
@@ -200,6 +275,8 @@ router.post('/register', wrap(async (req, res) => {
 
     const servers = db().collection('servers')
     const existing = await servers.findOne({ serverId })
+    const listed = sessionListOf(body.sessions?.items)
+    const sessionCache = listed ? { 'cache.sessions': listed, 'cache.sessionsAt': new Date(), 'cache.sessionsTruncated': !!body.sessions?.itemsTruncated } : {}
 
     if (existing?.revoked) {
         await recordRegistration({ serverId, name, ip: profile.ip, remoteIp: ip, result: 'rejected', reason: 'revoked' })
@@ -237,7 +314,7 @@ router.post('/register', wrap(async (req, res) => {
             managementReachable: null,
             managementError: null,
             managementCheckedAt: null,
-            cache: {},
+            cache: listed ? { sessions: listed, sessionsAt: new Date(), sessionsTruncated: !!body.sessions?.itemsTruncated } : {},
         })
         await recordRegistration({ serverId, name, ip: profile.ip, remoteIp: ip, result: 'created', reason: '' })
         return res.status(201).json({
@@ -245,7 +322,7 @@ router.post('/register', wrap(async (req, res) => {
         })
     }
 
-    await servers.updateOne({ serverId }, { $set: { ...profile, ...credentials } })
+    await servers.updateOne({ serverId }, { $set: { ...profile, ...credentials, ...sessionCache } })
     await recordRegistration({ serverId, name, ip: profile.ip, remoteIp: ip, result: 'updated', reason: '' })
     return res.status(200).json({
         data: { registered: true, serverId, agentToken, managementToken },
@@ -284,6 +361,7 @@ router.post('/heartbeat', wrap(async (req, res) => {
 
     const metrics = snapshot(body)
     const pm2 = pm2Of(body.pm2) || server.pm2
+    const listed = sessionListOf(body.sessions?.items)
     const now = new Date()
     const tooSoon = server.lastHeartbeatAt && now.getTime() - new Date(server.lastHeartbeatAt).getTime() < 5000
     const settings = await getSettings()
@@ -297,12 +375,17 @@ router.post('/heartbeat', wrap(async (req, res) => {
             metrics,
             pm2,
             sessions: sessionsOf(metrics),
+            ...(listed ? { 'cache.sessions': listed, 'cache.sessionsAt': now, 'cache.sessionsTruncated': !!body.sessions?.itemsTruncated } : {}),
             lastHeartbeatAt: now,
             status: next.status,
             health: next.health,
             updatedAt: now,
         },
     })
+
+    if (listed) {
+        await rememberSessions(server, listed)
+    }
 
     if (enabled && !tooSoon) {
         await db().collection('metrics').insertOne({ serverId: server.serverId, at: now, ...metrics, pm2 })

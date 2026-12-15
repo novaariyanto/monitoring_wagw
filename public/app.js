@@ -377,7 +377,7 @@ async function settingsPage(kind) {
     }
     if (kind === 'notifications') {
         const note = data.notifications || {}
-        return `<form class="panel" data-form="notifications" style="display:grid;gap:8px"><h2>Notifikasi</h2><input name="webhookUrl" value="${esc(note.webhookUrl || '')}" placeholder="Webhook URL"><label><input type="checkbox" name="onWarning" ${note.onWarning !== false ? 'checked' : ''}> Warning</label><label><input type="checkbox" name="onCritical" ${note.onCritical !== false ? 'checked' : ''}> Critical</label><label><input type="checkbox" name="onOffline" ${note.onOffline !== false ? 'checked' : ''}> Offline</label><button type="submit">Simpan</button></form>`
+        return `<form class="panel" data-form="notifications" style="display:grid;gap:8px"><h2>Notifikasi</h2><input name="webhookUrl" value="${esc(note.webhookUrl || '')}" placeholder="Webhook URL"><label><input type="checkbox" name="onWarning" ${note.onWarning !== false ? 'checked' : ''}> Warning</label><label><input type="checkbox" name="onCritical" ${note.onCritical !== false ? 'checked' : ''}> Critical</label><label><input type="checkbox" name="onOffline" ${note.onOffline !== false ? 'checked' : ''}> Offline</label><label><input type="checkbox" name="whatsapp" ${note.whatsapp !== false ? 'checked' : ''}> Kirim juga ke WhatsApp</label><label><input type="checkbox" name="onSession" ${note.onSession !== false ? 'checked' : ''}> Sesi putus</label><label><input type="checkbox" name="summaryEnabled" ${note.summaryEnabled !== false ? 'checked' : ''}> Ringkasan harian</label><label>Jam ringkasan (WIB)<input name="summaryHour" type="number" min="0" max="23" value="${esc(note.summaryHour ?? 7)}"></label><p class="muted">WhatsApp dikirim ke nomor yang diizinkan di AI Agent. Ringkasan berisi server offline, sesi putus, dan alert terbuka.</p><button type="submit">Simpan</button></form>`
     }
     const poll = data.poll || {}
     return `<form class="panel" data-form="app" style="display:grid;gap:8px"><h2>Aplikasi</h2><label>Ambang offline (detik)<input name="offline" type="number" value="${esc(data.offlineThresholdSeconds)}"></label><div class="row"><label>PM2<input name="pm2" type="number" value="${esc(poll.pm2)}"></label><label>Summary<input name="summary" type="number" value="${esc(poll.summary)}"></label><label>Sesi<input name="sessions" type="number" value="${esc(poll.sessions)}"></label><label>Storage<input name="storage" type="number" value="${esc(poll.storage)}"></label><label>Log<input name="logs" type="number" value="${esc(poll.logs)}"></label></div><textarea name="allowlist">${esc((data.privateAllowlist || []).join('\n'))}</textarea><p class="muted">Jaringan privat hanya dihubungi bila masuk allowlist ini. Metadata cloud tetap diblokir.</p><button type="submit">Simpan</button></form>`
@@ -405,7 +405,7 @@ async function ai() {
     <div class="grid-2">
         <form class="panel" data-form="ai-ask" style="display:grid;gap:8px">
             <h2>Tanya data monitoring</h2>
-            <p class="muted">Contoh tanya: server 11 yang terhubung berapa? Contoh perintah: logout 3951, restart sesi 3951, sambungkan 3951, putuskan 3951, restart semua sesi, restart pm2, muat ulang.</p>
+            <p class="muted">Contoh tanya: server 11 yang terhubung berapa? Perintah: logout 3951, restart semua sesi, cabut akses, reset server, ubah nama. Logout, restart massal, cabut akses, reset, dan ubah nama menunggu kata LOGOUT, RESTART, REVOKE, RESET, atau SIMPAN.</p>
             <textarea name="question" maxlength="500" placeholder="Tulis pertanyaan" required></textarea>
             <button type="submit">Tanya</button>
         </form>
@@ -519,7 +519,7 @@ document.addEventListener('submit', async (event) => {
             toast('Integrasi disimpan')
         }
         if (form.dataset.form === 'notifications') {
-            await api('/api/admin/settings/notifications', { method: 'PUT', body: { webhookUrl: form.webhookUrl.value, onWarning: form.onWarning.checked, onCritical: form.onCritical.checked, onOffline: form.onOffline.checked } })
+            await api('/api/admin/settings/notifications', { method: 'PUT', body: { webhookUrl: form.webhookUrl.value, onWarning: form.onWarning.checked, onCritical: form.onCritical.checked, onOffline: form.onOffline.checked, whatsapp: form.whatsapp.checked, onSession: form.onSession.checked, summaryEnabled: form.summaryEnabled.checked, summaryHour: Number(form.summaryHour.value) } })
             toast('Notifikasi disimpan')
         }
         if (form.dataset.form === 'app') {
