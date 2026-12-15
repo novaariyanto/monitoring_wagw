@@ -70,7 +70,7 @@ const sessionBrief = (item, meta) => ({
     reconnectCount: meta?.reconnectCount || 0,
 })
 
-const listNoise = new Set(['yang', 'yg', 'di', 'pada', 'ke', 'dari', 'server', 'instance', 'sesi', 'wa', 'whatsapp', 'konek', 'koneksi', 'connect', 'connected', 'terhubung', 'daftar', 'list', 'sebutkan', 'sebut', 'tampilkan', 'mana', 'saja', 'apa', 'cache', 'semua', 'tolong', 'mohon', 'dan', 'dengan', 'beserta', 'ukuran'])
+const listNoise = new Set(['yang', 'yg', 'di', 'pada', 'ke', 'dari', 'server', 'instance', 'sesi', 'wa', 'whatsapp', 'konek', 'koneksi', 'connect', 'connected', 'terhubung', 'daftar', 'list', 'sebutkan', 'sebut', 'tampilkan', 'mana', 'saja', 'apa', 'cache', 'semua', 'tolong', 'mohon', 'dan', 'dengan', 'beserta', 'ukuran', 'online', 'offline', 'kedua', 'ada', 'port', 'ini', 'itu', 'nya', 'juga', 'buat', 'untuk', 'berapa', 'jumlah', 'total', 'sudah', 'masih', 'bisa', 'tidak', 'atau'])
 
 const asksConnectedList = (text) => {
     const q = String(text || '').toLowerCase()
@@ -94,17 +94,24 @@ const serverLabel = (server) => server.displayName || server.name || server.host
 
 const focusTokens = (text) => String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter((word) => word && !listNoise.has(word))
 
-const matchServers = (servers, text) => {
-    const tokens = focusTokens(text)
+const serverHay = (server) => `${server.displayName || ''} ${server.name || ''} ${server.hostname || ''} ${server.ip || ''}`.toLowerCase()
 
-    if (!tokens.length) {
-        return servers
+const tokenHits = (hay, token) => {
+    if (/^\d+$/.test(token)) {
+        return hay.split(/[^a-z0-9]+/).includes(token)
     }
 
-    return servers.filter((server) => {
-        const hay = `${server.displayName || ''} ${server.name || ''} ${server.hostname || ''} ${server.ip || ''}`.toLowerCase()
-        return tokens.every((token) => hay.includes(token))
-    })
+    return hay.includes(token)
+}
+
+const matchServers = (servers, text) => {
+    const tokens = focusTokens(text).filter((token) => servers.some((server) => tokenHits(serverHay(server), token)))
+
+    if (!tokens.length) {
+        return []
+    }
+
+    return servers.filter((server) => tokens.some((token) => tokenHits(serverHay(server), token)))
 }
 
 const connectedItems = (server) => (Array.isArray(server.cache?.sessions) ? server.cache.sessions : []).filter((item) => item.connected || item.status === 'connected')
@@ -140,6 +147,7 @@ const answerConnectedList = async (question) => {
             hostname: 1,
             ip: 1,
             serverId: 1,
+            status: 1,
             sessions: 1,
             metrics: 1,
             'cache.sessions.instanceId': 1,
@@ -149,15 +157,21 @@ const answerConnectedList = async (question) => {
             'cache.sessionsTruncated': 1,
         },
     }).sort({ name: 1 }).limit(200).toArray()
-    const tokens = focusTokens(question)
+    const named = focusTokens(question)
     const chosen = matchServers(servers, question)
+    const wantsOnline = /(?:^|[^a-z])online(?![a-z])/.test(question.toLowerCase())
 
-    if (tokens.length && !chosen.length) {
+    if (named.length && !chosen.length) {
         const names = servers.map(serverLabel).filter(Boolean).join(', ')
         return `Server tidak ditemukan. Yang ada: ${names || 'belum ada'}.`
     }
 
-    const targets = chosen.length ? chosen : servers
+    const pool = chosen.length ? chosen : servers
+    const targets = !chosen.length && wantsOnline ? pool.filter((server) => server.status === 'online') : pool
+
+    if (!targets.length) {
+        return 'Tidak ada server online.'
+    }
     const withSize = /ukuran|byte|cache/.test(question.toLowerCase())
     const budget = Math.max(280, Math.floor(2800 / Math.max(targets.length, 1)))
     const lines = []
