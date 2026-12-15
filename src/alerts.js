@@ -45,10 +45,34 @@ const notify = async (alert, server) => {
     }
 }
 
-const notifySessionDrop = async (server, instanceId, from, to) => {
-    if (to !== 'disconnected' || !from || from === to) {
+const dropBuckets = new Map()
+
+const packIds = (ids) => {
+    const shown = []
+    let used = 0
+
+    for (const id of ids) {
+        if (shown.length && used + String(id).length + 2 > 2500) {
+            break
+        }
+
+        shown.push(id)
+        used += String(id).length + 2
+    }
+
+    const hidden = ids.length - shown.length
+    return `${shown.join(', ')}${hidden ? ` dan ${hidden} lainnya` : ''}`
+}
+
+const flushSessionDrops = async (key) => {
+    const bucket = dropBuckets.get(key)
+
+    if (!bucket) {
         return
     }
+
+    dropBuckets.delete(key)
+    clearTimeout(bucket.timer)
 
     try {
         const settings = await getSettings()
@@ -57,10 +81,43 @@ const notifySessionDrop = async (server, instanceId, from, to) => {
             return
         }
 
-        await broadcastWhatsApp(`Sesi ${instanceId} di ${serverLabel(server)} putus (${from} ke ${to}).`)
+        const groups = new Map()
+
+        for (const item of bucket.items) {
+            const change = `${item.from} ke ${item.to}`
+            const ids = groups.get(change) || []
+            ids.push(item.id)
+            groups.set(change, ids)
+        }
+
+        const lines = []
+
+        for (const [change, ids] of groups) {
+            lines.push(ids.length === 1
+                ? `Sesi ${ids[0]} di ${bucket.name} putus (${change}).`
+                : `${ids.length} sesi di ${bucket.name} putus (${change}): ${packIds(ids)}.`)
+        }
+
+        await broadcastWhatsApp(lines.join('\n'))
     } catch (error) {
         console.log('notifikasi sesi gagal', error.message)
     }
+}
+
+const notifySessionDrop = async (server, instanceId, from, to) => {
+    if (to !== 'disconnected' || !from || from === to) {
+        return
+    }
+
+    const key = server.serverId || serverLabel(server)
+    const bucket = dropBuckets.get(key) || { name: serverLabel(server), items: [], timer: null }
+    bucket.items.push({ id: instanceId, from, to })
+    clearTimeout(bucket.timer)
+    bucket.timer = setTimeout(() => {
+        flushSessionDrops(key).catch((error) => console.log('notifikasi sesi gagal', error.message))
+    }, 10000)
+    bucket.timer.unref?.()
+    dropBuckets.set(key, bucket)
 }
 
 const openKind = async (server, kind, severity, message) => {
