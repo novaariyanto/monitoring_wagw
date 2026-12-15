@@ -70,33 +70,165 @@ const sessionBrief = (item, meta) => ({
     reconnectCount: meta?.reconnectCount || 0,
 })
 
-const monitoringSnapshot = async () => {
+const listNoise = new Set(['yang', 'yg', 'di', 'pada', 'ke', 'dari', 'server', 'instance', 'sesi', 'wa', 'whatsapp', 'konek', 'koneksi', 'connect', 'connected', 'terhubung', 'daftar', 'list', 'sebutkan', 'sebut', 'tampilkan', 'mana', 'saja', 'apa', 'cache', 'semua', 'tolong', 'mohon', 'dan', 'dengan', 'beserta', 'ukuran'])
+
+const asksConnectedList = (text) => {
+    const q = String(text || '').toLowerCase()
+
+    const connectedWord = /(?:^|[^a-z])(?:konek|terhubung|connected|connect)(?![a-z])/
+
+    if (!/(instance|sesi|whatsapp|\bwa\b)/.test(q) || !connectedWord.test(q)) {
+        return false
+    }
+
+    if (/(berapa|jumlah)/.test(q) && !/(daftar|list|sebut|tampilkan)/.test(q)) {
+        return false
+    }
+
+    return true
+}
+
+const needsSessionDetail = (text) => /ukuran|detail|reconnect|cache|byte|status/.test(String(text || '').toLowerCase())
+
+const serverLabel = (server) => server.displayName || server.name || server.hostname || server.serverId
+
+const focusTokens = (text) => String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter((word) => word && !listNoise.has(word))
+
+const matchServers = (servers, text) => {
+    const tokens = focusTokens(text)
+
+    if (!tokens.length) {
+        return servers
+    }
+
+    return servers.filter((server) => {
+        const hay = `${server.displayName || ''} ${server.name || ''} ${server.hostname || ''} ${server.ip || ''}`.toLowerCase()
+        return tokens.every((token) => hay.includes(token))
+    })
+}
+
+const connectedItems = (server) => (Array.isArray(server.cache?.sessions) ? server.cache.sessions : []).filter((item) => item.connected || item.status === 'connected')
+
+const packIds = (items, budget, withSize) => {
+    const packed = []
+    let used = 0
+
+    for (const item of items) {
+        const size = withSize ? sizeOf(item.bytes) : ''
+        const piece = size ? `${item.instanceId} ${size}` : String(item.instanceId || '')
+
+        if (!piece) {
+            continue
+        }
+
+        if (packed.length && used + piece.length + 2 > budget) {
+            break
+        }
+
+        packed.push(piece)
+        used += piece.length + 2
+    }
+
+    return packed
+}
+
+const answerConnectedList = async (question) => {
+    const servers = await db().collection('servers').find({}, {
+        projection: {
+            displayName: 1,
+            name: 1,
+            hostname: 1,
+            ip: 1,
+            serverId: 1,
+            sessions: 1,
+            metrics: 1,
+            'cache.sessions.instanceId': 1,
+            'cache.sessions.connected': 1,
+            'cache.sessions.status': 1,
+            'cache.sessions.bytes': 1,
+            'cache.sessionsTruncated': 1,
+        },
+    }).sort({ name: 1 }).limit(200).toArray()
+    const tokens = focusTokens(question)
+    const chosen = matchServers(servers, question)
+
+    if (tokens.length && !chosen.length) {
+        const names = servers.map(serverLabel).filter(Boolean).join(', ')
+        return `Server tidak ditemukan. Yang ada: ${names || 'belum ada'}.`
+    }
+
+    const targets = chosen.length ? chosen : servers
+    const withSize = /ukuran|byte|cache/.test(question.toLowerCase())
+    const budget = Math.max(280, Math.floor(2800 / Math.max(targets.length, 1)))
+    const lines = []
+
+    for (const server of targets) {
+        const name = serverLabel(server)
+        const total = count(server.sessions?.connected ?? server.metrics?.sessionsConnected)
+        const items = connectedItems(server)
+
+        if (!items.length) {
+            lines.push(total
+                ? `${name}: ${total} terhubung. Daftar instance belum ada di cache.`
+                : `${name}: tidak ada instance terhubung.`)
+            continue
+        }
+
+        const shown = packIds(items, budget, withSize)
+        const listedTotal = Math.max(total, items.length)
+        const hidden = Math.max(0, listedTotal - shown.length)
+        const tail = hidden ? ` dan ${hidden} lainnya` : ''
+        const partial = items.length < total || server.cache?.sessionsTruncated
+            ? ` Cache menyimpan ${items.length} dari ${total} instance terhubung.`
+            : ''
+        lines.push(`${name}: ${listedTotal} terhubung. ${shown.join(', ')}${tail}.${partial}`)
+    }
+
+    return lines.join('\n').slice(0, 3400)
+}
+
+const monitoringSnapshot = async (question = '') => {
     const servers = await db().collection('servers').find().sort({ name: 1 }).limit(200).toArray()
     const alerts = await db().collection('alerts').find({ status: 'open' }).sort({ openedAt: -1 }).limit(20).toArray()
-    const metas = await db().collection('session_meta').find().toArray()
-    const metaMap = new Map(metas.map((item) => [`${item.serverId}:${item.instanceId}`, item]))
+    const detail = needsSessionDetail(question) && !asksConnectedList(question)
     const rows = servers.map(briefServer)
-    let listed = 0
+    const picked = []
 
     servers.forEach((server, index) => {
-        const cached = server.cache?.sessions
         rows[index].sessionsCachedAt = server.cache?.sessionsAt || null
+        rows[index].sessionList = null
+        const cached = server.cache?.sessions
 
-        if (!Array.isArray(cached)) {
-            rows[index].sessionList = null
+        if (!detail || !Array.isArray(cached) || picked.length >= 20) {
             return
         }
 
-        const room = Math.max(0, 100 - listed)
-        const sessions = cached.slice(0, Math.min(80, room)).map((item) => sessionBrief(item, metaMap.get(`${server.serverId}:${item.instanceId}`)))
-        rows[index].sessionList = sessions
+        const sessions = cached.slice(0, 20 - picked.length)
+        sessions.forEach((item) => picked.push({ server, index, item }))
         rows[index].sessionListTruncated = sessions.length < cached.length || !!server.cache?.sessionsTruncated
-        listed += sessions.length
     })
+
+    const metaMap = new Map()
+
+    if (picked.length) {
+        const metas = await db().collection('session_meta').find({
+            $or: picked.map((entry) => ({ serverId: entry.server.serverId, instanceId: entry.item.instanceId })),
+        }).toArray()
+
+        for (const item of metas) {
+            metaMap.set(`${item.serverId}:${item.instanceId}`, item)
+        }
+    }
+
+    for (const entry of picked) {
+        const list = rows[entry.index].sessionList || []
+        list.push(sessionBrief(entry.item, metaMap.get(`${entry.server.serverId}:${entry.item.instanceId}`)))
+        rows[entry.index].sessionList = list
+    }
 
     return {
         takenAt: new Date().toISOString(),
-        note: 'sessionList adalah cache sesi terakhir: instance, status, ukuran, lastConnectedAt, dan reconnectCount. size null berarti ukuran belum dipindai. sessionList null berarti cache sesi belum diambil.',
+        note: 'connected adalah jumlah sesi terhubung. sessionList hanya contoh paling banyak 20 sesi untuk pertanyaan detail. sessionList null berarti daftar instance tidak disertakan; jangan mengarang instance.',
         totals: {
             servers: rows.length,
             online: rows.filter((item) => item.status === 'online').length,
@@ -135,7 +267,7 @@ const complete = async (question, history) => {
         throw httpError(503, 'DATAGO_API_KEY belum diisi.')
     }
 
-    const snapshot = await monitoringSnapshot()
+    const snapshot = await monitoringSnapshot(question)
     const data = JSON.stringify(snapshot)
 
     if (data.length > 120000) {
@@ -147,8 +279,8 @@ const complete = async (question, history) => {
             role: 'system',
             content: [
                 'Kamu asisten monitoring WAGW. Jawab bahasa Indonesia, hanya dari JSON data pada pesan ini.',
-                'Pertanyaan tentang jumlah dijawab singkat. Pertanyaan tentang sesi, instance, status, atau ukuran dijawab dengan isi sessionList.',
-                'Setiap item sessionList punya instance, status, bytes, size, lastConnectedAt, dan reconnectCount. Sebutkan instance, status, ukuran, terakhir terhubung, dan jumlah reconnect bila ditanya detail. Jangan mengganti size dengan perkiraanmu.',
+                'Pertanyaan tentang jumlah dijawab singkat dari field connected. Jangan menuliskan daftar instance.',
+                'sessionList hanya contoh singkat. Sebutkan instance, status, ukuran, terakhir terhubung, dan jumlah reconnect hanya bila ditanya detail dan datanya ada. Jangan mengganti size dengan perkiraanmu. Jangan mengarang instance di luar sessionList.',
                 'Field connected adalah jumlah sesi WhatsApp yang terhubung. disconnected adalah yang putus. storage adalah jumlah ukuran sesi di server itu.',
                 'Cocokkan angka atau nama di pertanyaan dengan token name, hostname, atau ip. "server 11" cocok dengan token 11, misalnya hostname server11 atau IP yang berakhir 11.',
                 'Jika beberapa server cocok, sebutkan semuanya beserta hostname atau IP.',
@@ -176,7 +308,7 @@ const complete = async (question, history) => {
             body: JSON.stringify({
                 model: datagoModel(),
                 temperature: 0.1,
-                max_tokens: 2000,
+                max_tokens: 700,
                 messages,
             }),
             signal: AbortSignal.timeout(45000),
@@ -212,7 +344,13 @@ const answerQuestion = async ({ question, from, source, permissions }) => {
 
     try {
         const commanded = await runChatCommand({ question: text, actor: `chat:${from}`, permissions })
-        answer = commanded === '' ? await complete(text, history) : commanded
+        if (commanded !== '') {
+            answer = commanded
+        } else if (asksConnectedList(text)) {
+            answer = await answerConnectedList(text)
+        } else {
+            answer = await complete(text, history)
+        }
     } catch (caught) {
         error = caught.status ? caught.message : 'Gagal menjawab.'
     }
