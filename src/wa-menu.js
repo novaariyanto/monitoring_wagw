@@ -114,48 +114,60 @@ const sessionsOf = (server) => (Array.isArray(server.cache?.sessions) ? server.c
 
 const sendText = (sock, jid, text) => sock.sendMessage(jid, { text: clip(text, 3500) })
 
-const sendChoices = async (sock, jid, from, body, items, asList, sectionTitle = 'Pilihan') => {
-    const rows = items.filter((item) => item.id && item.title).slice(0, asList ? 100 : 10)
+const buttonLimit = 10
+
+const choiceBody = (body, rows) => {
+    const details = rows
+        .filter((item) => item.description)
+        .map((item) => `${item.title}: ${item.description}`)
+        .join('\n')
+
+    return clip(details ? `${body}\n${details}` : body, 1024)
+}
+
+const sendButtons = (sock, jid, body, rows) => sock.sendMessage(jid, {
+    interactive: {
+        body: clip(body, 1024),
+        footer: 'WAGW Monitoring',
+        nativeFlow: {
+            buttons: rows.map((item) => ({ type: 'quick_reply', id: item.id, text: clip(item.title, 20) })),
+        },
+    },
+})
+
+const sendNumbered = async (sock, jid, from, body, rows) => {
+    saveFlow(from, { options: rows.map((item) => item.id) })
+    const lines = rows.map((item, index) => `${index + 1}. ${item.title}${item.description ? ` — ${item.description}` : ''}`)
+    await sendText(sock, jid, `${body}\n${lines.join('\n')}\nBalas dengan nomor.`)
+}
+
+const sendChoices = async (sock, jid, from, body, items) => {
+    const rows = items.filter((item) => item.id && item.title).slice(0, 100)
+
+    if (!rows.length) {
+        await sendText(sock, jid, body)
+        return
+    }
+
+    if (rows.length > buttonLimit * 3) {
+        await sendNumbered(sock, jid, from, body, rows)
+        return
+    }
+
+    const chunks = []
+
+    for (let index = 0; index < rows.length; index += buttonLimit) {
+        chunks.push(rows.slice(index, index + buttonLimit))
+    }
 
     try {
-        if (asList || rows.length > 10) {
-            const sections = []
-
-            for (let index = 0; index < rows.length; index += 10) {
-                sections.push({
-                    title: clip(sections.length ? `${sectionTitle} ${sections.length + 1}` : sectionTitle, 24),
-                    rows: rows.slice(index, index + 10).map((item) => ({
-                        id: item.id,
-                        title: clip(item.title, 24),
-                        description: clip(item.description || '', 72),
-                    })),
-                })
-            }
-
-            await sock.sendMessage(jid, {
-                interactive: {
-                    body: clip(body, 1024),
-                    footer: 'WAGW Monitoring',
-                    nativeFlow: { buttons: [{ type: 'single_select', title: 'Pilih', sections }] },
-                },
-            })
-        } else {
-            await sock.sendMessage(jid, {
-                interactive: {
-                    body: clip(body, 1024),
-                    footer: 'WAGW Monitoring',
-                    nativeFlow: {
-                        buttons: rows.map((item) => ({ type: 'quick_reply', id: item.id, text: clip(item.title, 20) })),
-                    },
-                },
-            })
+        for (let index = 0; index < chunks.length; index += 1) {
+            await sendButtons(sock, jid, index === 0 ? choiceBody(body, rows) : 'Pilihan lainnya.', chunks[index])
         }
 
         saveFlow(from, { options: [] })
     } catch {
-        saveFlow(from, { options: rows.map((item) => item.id) })
-        const lines = rows.map((item, index) => `${index + 1}. ${item.title}`)
-        await sendText(sock, jid, `${body}\n${lines.join('\n')}\nBalas dengan nomor.`)
+        await sendNumbered(sock, jid, from, body, rows)
     }
 }
 
@@ -165,7 +177,6 @@ const showMenu = (sock, jid, from, name) => sendChoices(
     from,
     titles[name] || titles.menu,
     (menus[name] || menus.menu).map(([id, title]) => ({ id, title })),
-    false,
 )
 
 const showServerPicker = async (sock, jid, from) => {
@@ -185,7 +196,7 @@ const showServerPicker = async (sock, jid, from) => {
             description: `${server.status || 'unknown'} · ${indoTime(server.lastHeartbeatAt)}`,
         })),
         { id: 'menu', title: 'Menu utama' },
-    ], true, 'Server')
+    ])
 }
 
 const showFeatures = async (sock, jid, from, server) => {
@@ -196,8 +207,6 @@ const showFeatures = async (sock, jid, from, server) => {
         from,
         `Server ${serverName(server)} (${server.status || 'unknown'}). Pilih fitur.`,
         features.map(([id, title]) => ({ id, title })),
-        true,
-        'Fitur',
     )
 }
 
@@ -302,7 +311,7 @@ const pickSession = async (sock, jid, from, action, server) => {
             description: `${item.status || ''} ${sizeOf(item.bytes)}`,
         })),
         { id: 'features', title: 'Kembali' },
-    ], true, 'Sesi')
+    ])
 }
 
 const pickAlert = async (sock, jid, from, server) => {
@@ -321,7 +330,7 @@ const pickAlert = async (sock, jid, from, server) => {
             description: clip(alert.message || '', 72),
         })),
         { id: 'features', title: 'Kembali' },
-    ], true, 'Alert')
+    ])
 }
 
 const confirm = async (sock, jid, from, word, preview) => {
@@ -329,7 +338,7 @@ const confirm = async (sock, jid, from, word, preview) => {
     await sendChoices(sock, jid, from, preview, [
         { id: `ok|${word}`, title: 'Lanjut' },
         { id: 'cancel', title: 'Batal' },
-    ], false)
+    ])
 }
 
 const sessionDetail = async (server, instanceId) => {
