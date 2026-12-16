@@ -98,7 +98,7 @@ const menuWord = /^(menu|halo|hai|hi|mulai|start)$/i
 const needsSession = new Set(['detail', 'restart', 'connect', 'disconnect', 'logout'])
 const confirmWord = { logout: 'LOGOUT', bulk: 'RESTART', revoke: 'REVOKE', reset: 'RESET', rename: 'SIMPAN' }
 
-const flowOf = (from) => flows.get(from) || { step: '', action: '', serverId: '', serverLabel: '', serverAt: 0, options: [] }
+const flowOf = (from) => flows.get(from) || { step: '', action: '', serverId: '', serverLabel: '', serverAt: 0, options: [], picks: [], pickNames: [] }
 
 const saveFlow = (from, patch) => {
     const next = { ...flowOf(from), ...patch }
@@ -179,8 +179,10 @@ const showMenu = (sock, jid, from, name) => sendChoices(
     (menus[name] || menus.menu).map(([id, title]) => ({ id, title })),
 )
 
+const serverTitle = (server) => server.displayName || server.name || server.hostname || server.ip || 'Server'
+
 const showServerPicker = async (sock, jid, from) => {
-    const servers = await loadServers()
+    const servers = (await loadServers()).slice(0, 99)
 
     if (!servers.length) {
         await sendText(sock, jid, 'Belum ada server.')
@@ -188,14 +190,22 @@ const showServerPicker = async (sock, jid, from) => {
         return
     }
 
-    saveFlow(from, { step: 'pick-server', action: '' })
+    const names = servers.map(serverTitle)
+    const shared = new Set(names.filter((title, index) => names.indexOf(title) !== index))
+    const rows = servers.map((server, index) => {
+        const title = names[index]
+        const mark = shared.has(title) ? (server.ip || server.hostname || '') : ''
+
+        return {
+            id: `s${index}`,
+            title,
+            description: [server.status || 'unknown', mark, indoTime(server.lastHeartbeatAt)].filter(Boolean).join(' · '),
+        }
+    })
+
+    saveFlow(from, { step: 'pick-server', action: '', picks: servers.map((server) => server.serverId), pickNames: names })
     await sendChoices(sock, jid, from, 'Pilih server yang akan dikelola.', [
-        ...servers.slice(0, 99).map((server) => ({
-            id: `use|${server.serverId}`,
-            title: serverName(server),
-            label: `${String(server.serverId).slice(0, 8)} ${serverName(server)}`,
-            description: `${server.serverId} · ${server.status || 'unknown'} · ${indoTime(server.lastHeartbeatAt)}`,
-        })),
+        ...rows,
         { id: 'menu', title: 'Menu utama' },
     ])
 }
@@ -206,7 +216,7 @@ const showFeatures = async (sock, jid, from, server) => {
         sock,
         jid,
         from,
-        `Server ${serverName(server)} (${String(server.serverId).slice(0, 8)}, ${server.status || 'unknown'}). Pilih fitur.`,
+        `Server ${serverTitle(server)} (${server.status || 'unknown'}). Pilih fitur.`,
         features.map(([id, title]) => ({ id, title })),
     )
 }
@@ -442,8 +452,30 @@ const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
         id = flow.options[Number(typed) - 1] || ''
     }
 
+    if (!id && flow.step === 'pick-server' && Array.isArray(flow.pickNames)) {
+        const wanted = typed.toLowerCase()
+        const hits = flow.pickNames
+            .map((name, index) => ({ name, index }))
+            .filter((item) => item.name.toLowerCase() === wanted || clip(item.name, 20).toLowerCase() === wanted)
+
+        if (hits.length === 1) {
+            id = `s${hits[0].index}`
+        }
+    }
+
     if (!id && flow.step !== 'rename' && menuWord.test(typed)) {
         id = 'menu'
+    }
+
+    if (id && flow.step === 'pick-server' && !/^s\d+$/.test(id) && !id.startsWith('use|') && Array.isArray(flow.pickNames)) {
+        const wanted = id.toLowerCase()
+        const hits = flow.pickNames
+            .map((name, index) => ({ name, index }))
+            .filter((item) => item.name.toLowerCase() === wanted || clip(item.name, 20).toLowerCase() === wanted)
+
+        if (hits.length === 1) {
+            id = `s${hits[0].index}`
+        }
     }
 
     if (!id && flow.step === 'ask') {
@@ -496,12 +528,18 @@ const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
         return true
     }
 
-    if (id.startsWith('use|')) {
-        const serverId = id.slice(3)
-        const server = (await loadServers()).find((item) => item.serverId === serverId)
+    if (/^s\d+$/.test(id) || id.startsWith('use|')) {
+        const picks = flowOf(from).picks || []
+        const pickedId = id.startsWith('use|') ? id.slice(3) : picks[Number(id.slice(1))]
+        const servers = await loadServers()
+        const exact = servers.find((item) => item.serverId === pickedId)
+        const partial = pickedId
+            ? servers.filter((item) => String(item.serverId).startsWith(pickedId))
+            : []
+        const server = exact || (partial.length === 1 ? partial[0] : null)
 
         if (!server) {
-            await sendText(sock, jid, 'Server tidak ditemukan.')
+            await sendText(sock, jid, 'Server tidak ditemukan. Pilih server lagi.')
             await showServerPicker(sock, jid, from)
             return true
         }
