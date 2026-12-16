@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto'
 import { ObjectId } from 'mongodb'
 import { audit } from './audit.js'
 import { db } from './db.js'
-import { cleanString, httpError, safeId } from './net.js'
+import { cleanString, httpError, isUuid, safeId } from './net.js'
 import { allowed } from './permissions.js'
 import { presence } from './presence.js'
 import { getSettings } from './settings.js'
@@ -100,6 +100,19 @@ const pickServers = (servers, names) => {
         const tokens = serverTokens(server)
         return names.every((name) => tokens.has(name) || [...tokens].some((token) => token.includes(name) && name.length >= 3))
     })
+}
+
+const takeServer = (servers, text) => {
+    const raw = String(text || '')
+    const id = raw.match(/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i)?.[0] || ''
+
+    if (!id || !isUuid(id)) {
+        return { server: null, missing: false, rest: raw }
+    }
+
+    const server = servers.find((item) => String(item.serverId).toLowerCase() === id.toLowerCase()) || null
+
+    return { server, missing: !server, rest: raw.replace(id, ' ') }
 }
 
 const beginChatAction = async (actor, server, type, target) => {
@@ -327,8 +340,9 @@ const runMonitoring = async (actor, server, enabled) => {
     return `Pemantauan ${serverName(server)} ${enabled ? 'diaktifkan' : 'dinonaktifkan'}.`
 }
 
-const runAlert = async (actor, names) => {
-    const alerts = await db().collection('alerts').find({ status: 'open' }).sort({ openedAt: -1 }).limit(20).toArray()
+const runAlert = async (actor, names, server) => {
+    const query = { status: 'open', ...(server ? { serverId: server.serverId } : {}) }
+    const alerts = await db().collection('alerts').find(query).sort({ openedAt: -1 }).limit(20).toArray()
     const matched = names.length
         ? alerts.filter((alert) => names.every((name) => `${alert.serverName} ${alert.kind} ${alert.message}`.toLowerCase().includes(name)))
         : alerts
@@ -408,12 +422,17 @@ const runChatCommand = async ({ question, actor, permissions, confirmed }) => {
     }
 
     const { servers, sessions } = await loadSessions()
+    const pinned = takeServer(servers, command.rest)
+
+    if (pinned.missing) {
+        throw httpError(404, 'Server tidak ditemukan.')
+    }
 
     if (['revoke', 'reset', 'rename'].includes(command.action)) {
         const source = command.action === 'rename' ? command.rest.split(/\s+(?:menjadi|jadi)\s+/i)[0] : command.rest
-        const serverWords = wordsOf(source)
-        const wanted = pickServers(servers, serverWords)
-        const server = oneServer(serverWords.length ? wanted : (servers.length === 1 ? servers : wanted))
+        const serverWords = wordsOf(pinned.server ? pinned.rest : source)
+        const wanted = pinned.server ? [pinned.server] : pickServers(servers, serverWords)
+        const server = oneServer(serverWords.length || pinned.server ? wanted : (servers.length === 1 ? servers : wanted))
 
         if (command.action === 'rename') {
             const parts = command.rest.split(/\s+(?:menjadi|jadi)\s+/i)
@@ -440,7 +459,7 @@ const runChatCommand = async ({ question, actor, permissions, confirmed }) => {
         return command.action === 'reset' ? resetServer(actor, server) : runRevoke(actor, server)
     }
 
-    const words = wordsOf(command.rest)
+    const words = wordsOf(pinned.rest)
     const known = new Map()
 
     for (const item of sessions) {
@@ -463,8 +482,14 @@ const runChatCommand = async ({ question, actor, permissions, confirmed }) => {
         }
     }
 
-    const wantedServers = pickServers(servers, names)
-    const targets = ids.filter((item) => !names.length || wantedServers.some((server) => server.serverId === item.server.serverId))
+    const wantedServers = pinned.server ? [pinned.server] : pickServers(servers, names)
+    const targets = ids.filter((item) => {
+        if (pinned.server && item.server.serverId !== pinned.server.serverId) {
+            return false
+        }
+
+        return !names.length || wantedServers.some((server) => server.serverId === item.server.serverId)
+    })
 
     if (['logout', 'restart', 'connect', 'disconnect'].includes(command.action)) {
         const chosen = targets
@@ -504,7 +529,7 @@ const runChatCommand = async ({ question, actor, permissions, confirmed }) => {
         return runBulk(actor, limited)
     }
 
-    const server = oneServer(names.length ? wantedServers : (servers.length === 1 ? servers : wantedServers))
+    const server = pinned.server || oneServer(names.length ? wantedServers : (servers.length === 1 ? servers : wantedServers))
 
     if (command.action === 'pm2') {
         return runPm2(actor, server)
@@ -522,7 +547,7 @@ const runChatCommand = async ({ question, actor, permissions, confirmed }) => {
         return runMonitoring(actor, server, command.action === 'monitoring-on')
     }
 
-    return runAlert(actor, names)
+    return runAlert(actor, names, pinned.server)
 }
 
 const cancelPending = (actor) => {

@@ -130,7 +130,7 @@ const sendButtons = (sock, jid, body, rows) => sock.sendMessage(jid, {
         body: clip(body, 1024),
         footer: 'WAGW Monitoring',
         nativeFlow: {
-            buttons: rows.map((item) => ({ type: 'quick_reply', id: item.id, text: clip(item.title, 20) })),
+            buttons: rows.map((item) => ({ type: 'quick_reply', id: item.id, text: clip(item.label || item.title, 20) })),
         },
     },
 })
@@ -193,7 +193,8 @@ const showServerPicker = async (sock, jid, from) => {
         ...servers.slice(0, 99).map((server) => ({
             id: `use|${server.serverId}`,
             title: serverName(server),
-            description: `${server.status || 'unknown'} · ${indoTime(server.lastHeartbeatAt)}`,
+            label: `${String(server.serverId).slice(0, 8)} ${serverName(server)}`,
+            description: `${server.serverId} · ${server.status || 'unknown'} · ${indoTime(server.lastHeartbeatAt)}`,
         })),
         { id: 'menu', title: 'Menu utama' },
     ])
@@ -205,7 +206,7 @@ const showFeatures = async (sock, jid, from, server) => {
         sock,
         jid,
         from,
-        `Server ${serverName(server)} (${server.status || 'unknown'}). Pilih fitur.`,
+        `Server ${serverName(server)} (${String(server.serverId).slice(0, 8)}, ${server.status || 'unknown'}). Pilih fitur.`,
         features.map(([id, title]) => ({ id, title })),
     )
 }
@@ -348,23 +349,21 @@ const sessionDetail = async (server, instanceId) => {
     return `${instanceId} di ${serverName(server)}: ${status}, ${sizeOf(item?.bytes)}, terakhir terhubung ${indoTime(meta?.lastConnectedAt)}, reconnect ${meta?.reconnectCount || 0}.`
 }
 
-const commandFor = (action, serverLabel, instanceId, extra) => {
-    const name = serverLabel
-
-    if (action === 'restart') return `restart sesi ${instanceId} ${name}`
-    if (action === 'connect') return `sambungkan ${instanceId} ${name}`
-    if (action === 'disconnect') return `putuskan ${instanceId} ${name}`
-    if (action === 'logout') return `logout ${instanceId} ${name}`
-    if (action === 'bulk') return `restart semua sesi ${name}`
-    if (action === 'refresh') return `muat ulang ${name}`
-    if (action === 'test') return `uji koneksi ${name}`
-    if (action === 'pm2') return `restart pm2 ${name}`
-    if (action === 'on') return `aktifkan pemantauan ${name}`
-    if (action === 'off') return `nonaktifkan pemantauan ${name}`
-    if (action === 'revoke') return `cabut akses ${name}`
-    if (action === 'reset') return `reset server ${name}`
-    if (action === 'rename') return `ubah nama ${name} menjadi ${extra}`
-    if (action === 'alert') return `tutup alert ${name} ${extra}`
+const commandFor = (action, serverId, instanceId, extra) => {
+    if (action === 'restart') return `restart sesi ${instanceId} ${serverId}`
+    if (action === 'connect') return `sambungkan ${instanceId} ${serverId}`
+    if (action === 'disconnect') return `putuskan ${instanceId} ${serverId}`
+    if (action === 'logout') return `logout ${instanceId} ${serverId}`
+    if (action === 'bulk') return `restart semua sesi ${serverId}`
+    if (action === 'refresh') return `muat ulang ${serverId}`
+    if (action === 'test') return `uji koneksi ${serverId}`
+    if (action === 'pm2') return `restart pm2 ${serverId}`
+    if (action === 'on') return `aktifkan pemantauan ${serverId}`
+    if (action === 'off') return `nonaktifkan pemantauan ${serverId}`
+    if (action === 'revoke') return `cabut akses ${serverId}`
+    if (action === 'reset') return `reset server ${serverId}`
+    if (action === 'rename') return `ubah nama ${serverId} menjadi ${extra}`
+    if (action === 'alert') return `tutup alert ${serverId} ${extra}`
     return ''
 }
 
@@ -422,7 +421,7 @@ const runFeature = async (sock, jid, from, action, ask) => {
         return
     }
 
-    const question = commandFor(action, label)
+    const question = commandFor(action, server.serverId)
     const answer = await runAsk(ask, question)
 
     if (confirmWord[action]) {
@@ -466,7 +465,7 @@ const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
             return true
         }
 
-        const answer = await runAsk(ask, commandFor('rename', serverName(server), '', typed))
+        const answer = await runAsk(ask, commandFor('rename', server.serverId, '', typed))
         await confirm(sock, jid, from, 'SIMPAN', answer)
         return true
     }
@@ -580,7 +579,7 @@ const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
             return true
         }
 
-        const question = commandFor(action, serverName(server), instanceId)
+        const question = commandFor(action, server.serverId, instanceId)
         const answer = await runAsk(ask, question)
 
         if (confirmWord[action]) {
@@ -600,9 +599,7 @@ const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
         }
 
         const kind = id.slice(3)
-        const alert = await db().collection('alerts').findOne({ serverId: server.serverId, status: 'open', kind })
-        const name = alert?.serverName || serverName(server)
-        await returnHere(sock, jid, from, await runAsk(ask, commandFor('alert', name, '', kind)))
+        await returnHere(sock, jid, from, await runAsk(ask, commandFor('alert', server.serverId, '', kind)))
         return true
     }
 
