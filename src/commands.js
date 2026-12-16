@@ -525,4 +525,8 @@ const runChatCommand = async ({ question, actor, permissions, confirmed }) => {
     return runAlert(actor, names)
 }
 
-export { interpretCommand, runChatCommand }
+const cancelPending = (actor) => {
+    pending.delete(actor)
+}
+
+export { cancelPending, interpretCommand, runChatCommand }

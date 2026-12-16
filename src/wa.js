@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync } from 'fs'
 import { join } from 'path'
-import makeWASocket, { Browsers, DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers, DisconnectReason, fetchLatestBaileysVersion, getInteractiveResponse, useMultiFileAuthState } from '@whiskeysockets/baileys'
 import pino from 'pino'
 import QRCode from 'qrcode'
 import { answerQuestion } from './ai.js'
@@ -8,6 +8,7 @@ import { dataDir } from './config.js'
 import { db } from './db.js'
 import { httpError } from './net.js'
 import { getSettings } from './settings.js'
+import { handleWaTurn } from './wa-menu.js'
 
 const authDir = () => join(dataDir, 'wa-auth')
 const logger = pino({ level: 'silent' })
@@ -141,9 +142,11 @@ const onMessage = async (current, msg) => {
         return
     }
 
-    const question = String(textOf(msg.message) || '').trim()
+    const choice = getInteractiveResponse(msg)
+    const choiceId = String(choice?.id || '').trim()
+    const question = String(textOf(msg.message) || choice?.text || '').trim()
 
-    if (question.length < 2) {
+    if (!choiceId && question.length < 2) {
         return
     }
 
@@ -172,10 +175,29 @@ const onMessage = async (current, msg) => {
             return
         }
 
-        const text = question.length > 500 ? '' : question
+        const text = !choiceId && question.length > 500 ? '' : question
 
-        if (!text) {
+        if (!choiceId && !text) {
             await current.sendMessage(jid, { text: 'Pertanyaan terlalu panjang. Maksimal 500 karakter.' })
+            return
+        }
+
+        const handled = await handleWaTurn({
+            sock: current,
+            jid,
+            from,
+            text,
+            choiceId,
+            ask: (value) => answerQuestion({
+                question: value,
+                from,
+                source: 'whatsapp',
+                permissions: ['sessions.manage', 'pm2.restart', 'servers.manage', 'servers.revoke', 'alerts.manage'],
+            }),
+        })
+
+        if (handled) {
+            await current.readMessages?.([key]).catch(() => {})
             return
         }
 
