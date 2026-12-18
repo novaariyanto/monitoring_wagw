@@ -66,28 +66,63 @@ const menus = {
     ],
 }
 
-const features = [
-    ['go:status', 'Status'],
-    ['go:up', 'Sesi terhubung'],
-    ['go:down', 'Sesi putus'],
-    ['go:detail', 'Detail sesi'],
-    ['go:restart', 'Restart sesi'],
-    ['go:connect', 'Sambungkan'],
-    ['go:disconnect', 'Putuskan'],
-    ['go:logout', 'Logout'],
-    ['go:bulk', 'Restart semua'],
-    ['go:refresh', 'Muat ulang'],
-    ['go:test', 'Uji koneksi'],
-    ['go:pm2', 'Restart PM2'],
-    ['go:on', 'Pantau hidup'],
-    ['go:off', 'Pantau mati'],
-    ['go:alert', 'Tutup alert'],
-    ['go:revoke', 'Cabut akses'],
-    ['go:reset', 'Reset server'],
-    ['go:rename', 'Ubah nama'],
-    ['servers', 'Ganti server'],
-    ['menu', 'Menu utama'],
-]
+const groups = {
+    hub: [
+        ['group:sesi', 'Sesi'],
+        ['group:server', 'Kelola server'],
+        ['group:alert', 'Alert'],
+        ['servers', 'Ganti server'],
+        ['menu', 'Menu utama'],
+    ],
+    sesi: [
+        ['go:up', 'Terhubung'],
+        ['go:down', 'Putus'],
+        ['go:detail', 'Detail sesi'],
+        ['go:restart', 'Restart sesi'],
+        ['go:connect', 'Sambungkan'],
+        ['go:disconnect', 'Putuskan'],
+        ['go:logout', 'Logout'],
+        ['go:bulk', 'Restart semua'],
+        ['group:hub', 'Kembali'],
+    ],
+    server: [
+        ['go:status', 'Status'],
+        ['go:refresh', 'Muat ulang'],
+        ['go:test', 'Uji koneksi'],
+        ['go:pm2', 'Restart PM2'],
+        ['go:on', 'Pantau hidup'],
+        ['go:off', 'Pantau mati'],
+        ['go:rename', 'Ubah nama'],
+        ['go:revoke', 'Cabut akses'],
+        ['go:reset', 'Reset server'],
+        ['group:hub', 'Kembali'],
+    ],
+    alert: [
+        ['go:alert', 'Tutup alert'],
+        ['group:hub', 'Kembali'],
+    ],
+}
+
+const groupOfAction = {
+    up: 'sesi',
+    down: 'sesi',
+    detail: 'sesi',
+    restart: 'sesi',
+    connect: 'sesi',
+    disconnect: 'sesi',
+    logout: 'sesi',
+    bulk: 'sesi',
+    status: 'server',
+    refresh: 'server',
+    test: 'server',
+    pm2: 'server',
+    on: 'server',
+    off: 'server',
+    rename: 'server',
+    revoke: 'server',
+    reset: 'server',
+    alert: 'alert',
+}
 
 const titles = {
     menu: 'Monitoring WAGW. Pilih menu.',
@@ -210,15 +245,14 @@ const showServerPicker = async (sock, jid, from) => {
     ])
 }
 
-const showFeatures = async (sock, jid, from, server) => {
-    saveFlow(from, { step: 'ready', action: '' })
-    await sendChoices(
-        sock,
-        jid,
-        from,
-        `Server ${serverTitle(server)} (${server.status || 'unknown'}). Pilih fitur.`,
-        features.map(([id, title]) => ({ id, title })),
-    )
+const showGroup = async (sock, jid, from, server, name = 'hub') => {
+    const rows = groups[name] || groups.hub
+    const body = name === 'hub'
+        ? `Server ${serverTitle(server)} (${server.status || 'unknown'}). Pilih kelompok.`
+        : `${name === 'sesi' ? 'Sesi' : name === 'server' ? 'Kelola server' : 'Alert'} ${serverTitle(server)}.`
+
+    saveFlow(from, { step: 'ready', action: '', group: rows === groups.hub ? 'hub' : name })
+    await sendChoices(sock, jid, from, body, rows.map(([id, title]) => ({ id, title })))
 }
 
 const resolveServer = async (from) => {
@@ -276,7 +310,7 @@ const listSessions = async (sock, jid, from, server, connected) => {
         : (connected ? 'Tidak ada sesi terhubung.' : 'Tidak ada sesi putus.')
 
     await sendText(sock, jid, text)
-    await showFeatures(sock, jid, from, server)
+    await showGroup(sock, jid, from, server, 'sesi')
 }
 
 const showSummary = async (sock, jid, from) => {
@@ -302,7 +336,7 @@ const showStatus = async (sock, jid, from, server) => {
     const connected = Number(server.sessions?.connected || 0)
     const disconnected = Number(server.sessions?.disconnected || 0)
     await sendText(sock, jid, `${serverName(server)}: ${server.status || 'unknown'}, heartbeat ${indoTime(server.lastHeartbeatAt)}. Sesi terhubung ${connected}, putus ${disconnected}.`)
-    await showFeatures(sock, jid, from, server)
+    await showGroup(sock, jid, from, server, 'server')
 }
 
 const pickSession = async (sock, jid, from, action, server) => {
@@ -310,7 +344,7 @@ const pickSession = async (sock, jid, from, action, server) => {
 
     if (!items.length) {
         await sendText(sock, jid, `Daftar sesi ${serverName(server)} belum ada.`)
-        await showFeatures(sock, jid, from, server)
+        await showGroup(sock, jid, from, server, 'sesi')
         return
     }
 
@@ -321,7 +355,7 @@ const pickSession = async (sock, jid, from, action, server) => {
             title: String(item.instanceId),
             description: `${item.status || ''} ${sizeOf(item.bytes)}`,
         })),
-        { id: 'features', title: 'Kembali' },
+        { id: 'group:sesi', title: 'Kembali' },
     ])
 }
 
@@ -330,7 +364,7 @@ const pickAlert = async (sock, jid, from, server) => {
 
     if (!alerts.length) {
         await sendText(sock, jid, `Tidak ada alert terbuka di ${serverName(server)}.`)
-        await showFeatures(sock, jid, from, server)
+        await showGroup(sock, jid, from, server, 'alert')
         return
     }
 
@@ -340,7 +374,7 @@ const pickAlert = async (sock, jid, from, server) => {
             title: clip(alert.kind || 'alert', 24),
             description: clip(alert.message || '', 72),
         })),
-        { id: 'features', title: 'Kembali' },
+        { id: 'group:alert', title: 'Kembali' },
     ])
 }
 
@@ -384,12 +418,12 @@ const runAsk = async (ask, question) => {
 
 const leaveStep = (from) => saveFlow(from, { step: '', action: '', word: '', options: [] })
 
-const returnHere = async (sock, jid, from, text) => {
+const returnHere = async (sock, jid, from, text, group) => {
     await sendText(sock, jid, text)
     const server = await resolveServer(from)
 
     if (server) {
-        await showFeatures(sock, jid, from, server)
+        await showGroup(sock, jid, from, server, group || flowOf(from).group || 'hub')
         return
     }
 
@@ -439,7 +473,7 @@ const runFeature = async (sock, jid, from, action, ask) => {
         return
     }
 
-    await returnHere(sock, jid, from, answer)
+    await returnHere(sock, jid, from, answer, groupOfAction[action] || 'hub')
 }
 
 const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
@@ -513,7 +547,7 @@ const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
         const server = await resolveServer(from)
 
         if (server) {
-            await showFeatures(sock, jid, from, server)
+            await showGroup(sock, jid, from, server, flow.group || 'hub')
         } else {
             await showMenu(sock, jid, from, 'menu')
         }
@@ -545,7 +579,7 @@ const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
         }
 
         rememberServer(from, server)
-        await showFeatures(sock, jid, from, server)
+        await showGroup(sock, jid, from, server, 'hub')
         return true
     }
 
@@ -583,11 +617,12 @@ const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
         return true
     }
 
-    if (id === 'features') {
+    if (id === 'features' || id.startsWith('group:')) {
         const server = await needServer(sock, jid, from)
+        const name = id === 'features' ? 'hub' : id.slice(6)
 
         if (server) {
-            await showFeatures(sock, jid, from, server)
+            await showGroup(sock, jid, from, server, groups[name] ? name : 'hub')
         }
 
         return true
@@ -608,12 +643,12 @@ const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
         }
 
         if (!instanceId) {
-            await returnHere(sock, jid, from, 'Sesi tidak ditemukan.')
+            await returnHere(sock, jid, from, 'Sesi tidak ditemukan.', 'sesi')
             return true
         }
 
         if (action === 'detail') {
-            await returnHere(sock, jid, from, await sessionDetail(server, instanceId))
+            await returnHere(sock, jid, from, await sessionDetail(server, instanceId), 'sesi')
             return true
         }
 
@@ -625,7 +660,7 @@ const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
             return true
         }
 
-        await returnHere(sock, jid, from, answer)
+        await returnHere(sock, jid, from, answer, 'sesi')
         return true
     }
 
@@ -637,7 +672,7 @@ const handleWaTurn = async ({ sock, jid, from, text, choiceId, ask }) => {
         }
 
         const kind = id.slice(3)
-        await returnHere(sock, jid, from, await runAsk(ask, commandFor('alert', server.serverId, '', kind)))
+        await returnHere(sock, jid, from, await runAsk(ask, commandFor('alert', server.serverId, '', kind)), 'alert')
         return true
     }
 

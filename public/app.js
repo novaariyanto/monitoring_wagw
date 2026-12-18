@@ -401,7 +401,7 @@ async function ai() {
         ['Nomor bot', wa.phone || 'belum ada'],
     ])}
     <p class="muted">Model ${esc(data.model)}</p>
-    ${data.configured ? '' : '<p class="error">DATAGO_API_KEY belum diisi di .env. Bot belum bisa menjawab.</p>'}
+    ${data.configured ? '' : '<p class="error">API model belum dikonfigurasi di .env (DATAGO_BASE_URL / DATAGO_API_KEY). Bot belum bisa menjawab.</p>'}
     <div class="grid-2">
         <form class="panel" data-form="ai-ask" style="display:grid;gap:8px">
             <h2>Tanya data monitoring</h2>

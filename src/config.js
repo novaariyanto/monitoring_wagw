@@ -17,9 +17,9 @@ const publicUrl = () => String(process.env.PUBLIC_URL || `http://127.0.0.1:${por
 
 const datagoApiKey = () => String(process.env.DATAGO_API_KEY || process.env.datago_api_key || '').trim()
 
-const datagoModel = () => String(process.env.DATAGO_MODEL || process.env.model || 'deepseek/deepseek-v4-flash-0731').trim() || 'deepseek/deepseek-v4-flash-0731'
+const datagoModel = () => String(process.env.DATAGO_MODEL || process.env.model || 'qwen2.5:3b').trim() || 'qwen2.5:3b'
 
-const datagoBaseUrl = () => String(process.env.DATAGO_BASE_URL || 'https://api.datago.id/v1').replace(/\/$/, '')
+const datagoBaseUrl = () => String(process.env.DATAGO_BASE_URL || 'https://jake-keith-genres-technician.trycloudflare.com/v1').replace(/\/$/, '')
 
 const adminUsername = () => String(process.env.ADMIN_USERNAME || 'admin').trim() || 'admin'
 
